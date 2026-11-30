@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.3.0-rc.3 — 随机播放去重（2026-11-30）
+
+- 随机播放的一轮内，每首歌只会被自动续播或「下一首」选中一次。完整一轮后重新随机，且有多首候选时会避开刚播完的曲目。
+- 重复加入的同平台曲目只算一次，播放队列和本轮进度一起保存，重启后继续。
+- Linux x86_64 安装包和校验文件见 [Release](https://github.com/kuranshi/Libitum-Music/releases/tag/v0.3.0-rc.3)。
+
 ## 0.3.0-rc.2 — 图形均衡器（2026-11-03）
 
 应用版本为 `0.3.0-rc.2`，Debian 控制版本为 `0.3.0~rc.2`；提供 Linux x86_64 的 DEB、AppImage 与 SHA256SUMS，见 [Release](https://github.com/kuranshi/Libitum-Music/releases/tag/v0.3.0-rc.2)。

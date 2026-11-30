@@ -22,8 +22,11 @@ describe('provider normalization and availability', () => {
 })
 describe('queue progression', () => {
   it('repeats only on natural end in single repeat mode', () => { expect(nextIndex(2, 4, 'one', true)).toBe(2); expect(nextIndex(2, 4, 'one', false)).toBe(3) })
-  it('wraps lists and never shuffles to the currently playing track', () => { expect(nextIndex(3, 4, 'list', true)).toBe(0); for (let i = 0; i < 100; i++) expect(nextIndex(2, 4, 'shuffle', false)).not.toBe(2) })
-  it('handles empty and one-song queues', () => { expect(nextIndex(-1, 0, 'list', true)).toBe(-1); expect(nextIndex(0, 1, 'shuffle', true)).toBe(0) })
+  it('wraps lists and handles empty and one-song queues', () => {
+    expect(nextIndex(3, 4, 'list', true)).toBe(0)
+    expect(nextIndex(-1, 0, 'list', true)).toBe(-1)
+    expect(nextIndex(0, 1, 'list', true)).toBe(0)
+  })
 })
 describe('lyrics', () => {
   it('supports repeated timestamps, decimal formats, offsets and metadata', () => { expect(parseLyrics('[ar:歌手]\n[offset:500]\n[00:02.5][00:01.00]歌词')).toEqual([{ time: 1.5, text: '歌词' }, { time: 3, text: '歌词' }]) })

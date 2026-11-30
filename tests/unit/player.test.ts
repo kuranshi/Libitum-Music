@@ -1,8 +1,9 @@
-import { platformDefaults } from '../../src/shared/platforms'
+import { platformDefaults, trackKey } from '../../src/shared/platforms'
 import { EventEmitter } from 'node:events'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { experienceDefaults } from '../../src/shared/preferences'
 import { defaultPeq } from '../../src/shared/peq'
+import { MusicError } from '../../src/shared/errors'
 import { Player } from '../../src/main/player'
 import { normalizeTrack } from '../../src/main/normalize'
 import type { Mpv } from '../../src/main/mpv'
@@ -180,6 +181,107 @@ describe('player state transitions', () => {
     finishDislike(); await pending
     expect(backend.call).toHaveBeenCalledWith('dislike', { id: '1', provider: 'netease' })
     expect(backend.call.mock.calls.filter(([method, args]) => method === 'resolve' && args.provider === 'qq')).toHaveLength(1)
+  })
+})
+
+describe('shuffle rounds', () => {
+  beforeEach(() => { vi.spyOn(Math, 'random').mockReturnValue(0) })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  function setup(unavailable: string[] = []) {
+    const mpv = new FakeMpv()
+    const call = vi.fn(async (_method, args) => {
+      const key = trackKey(args)
+      if (unavailable.includes(key)) throw new MusicError('UNAVAILABLE', '歌曲不可用')
+      return { url: `https://example.com/${key}`, quality: 'exhigh' }
+    })
+    const player = new Player(mpv as unknown as Mpv, { call } as any, settings, () => {}, () => {}, () => {})
+    const current = () => trackKey(player.state.queue[player.state.index])
+    return { player, mpv, call, current }
+  }
+
+  it('shares each round between natural end and Next, deduplicating only within the same platform', async () => {
+    const { player, mpv, current } = setup()
+    const qq = { ...track(2), provider: 'qq' } as const
+    await player.play([track(1), track(2), track(2), qq, track(3)], 1)
+    player.repeat('shuffle')
+    const rounds: string[] = [current()]
+    try {
+      for (let step = 1; step < 8; step++) {
+        mpv.emit('event', { event: 'file-loaded' }); await flush()
+        if (step % 2) { mpv.emit('event', { event: 'end-file', reason: 'eof' }); await flush() }
+        else await player.next()
+        rounds.push(current())
+      }
+      const distinct = ['netease:1', 'netease:2', 'netease:3', 'qq:2']
+      expect(rounds.slice(0, 4).sort()).toEqual(distinct)
+      expect(rounds.slice(4, 8).sort()).toEqual(distinct)
+      expect(rounds[4]).not.toBe(rounds[3])
+    } finally { await player.dispose() }
+  })
+
+  it('preserves the current round when selecting from the same queue, appending, or removing entries', async () => {
+    const { player, current } = setup()
+    player.repeat('shuffle')
+    await player.play([track(1), track(2), track(3), track(4)])
+    await player.next()
+    expect(current()).toBe('netease:2')
+    await player.play([...player.state.queue], 2)
+    await player.remove(2)
+    expect(current()).toBe('netease:4')
+    await player.play([track(2), track(5)], 0, true)
+    await player.remove(0)
+    await player.previous()
+    expect(current()).toBe('netease:2')
+    await player.next()
+    expect(current()).toBe('netease:5')
+    await player.play([track(2), track(5), track(6)], 1)
+    await player.next()
+    expect(current()).toBe('netease:2')
+  })
+
+  it('restores played songs by identity even if a platform has been filtered out of the saved queue', async () => {
+    const { player } = setup()
+    player.repeat('shuffle')
+    const qq = { ...track(2), provider: 'qq' } as const
+    await player.play([qq, track(1), track(2), track(3)])
+    await player.next()
+    await player.next()
+    const saved = JSON.parse(JSON.stringify(player.saved()))
+    const restored = setup()
+    restored.player.restore({ ...saved, queue: saved.queue.slice(1), index: saved.index - 1 })
+    await restored.player.next()
+    expect(restored.current()).toBe('netease:3')
+
+    // Older saves only have the current index and should still seed a valid round.
+    restored.player.restore({ queue: [track(1), track(2), track(3)], index: 0, position: 12, repeat: 'shuffle' })
+    await restored.player.next()
+    expect(restored.current()).toBe('netease:2')
+  })
+
+  it('skips unavailable songs in the same round and stops if every candidate fails', async () => {
+    const { player, call, current } = setup(['netease:2', 'netease:4'])
+    player.repeat('shuffle')
+    await player.play([track(1), track(2), track(3), track(4)], 3)
+    expect(current()).toBe('netease:1')
+    await player.next()
+    expect(current()).toBe('netease:3')
+    expect(call.mock.calls.map(([, args]) => args.id)).toEqual(['4', '1', '2', '3'])
+
+    const failing = setup(['netease:1', 'netease:2'])
+    failing.player.repeat('shuffle')
+    await failing.player.play([track(1), track(2), track(2)])
+    expect(failing.player.state.status).toBe('error')
+    expect(failing.call.mock.calls.map(([, args]) => args.id)).toEqual(['1', '2'])
+  })
+
+  it('keeps a single distinct song playable across rounds', async () => {
+    const { player, current } = setup()
+    player.repeat('shuffle')
+    await player.play([track(1), track(1)], 1)
+    await player.next()
+    expect(current()).toBe('netease:1')
+    expect(player.state.status).toBe('loading')
   })
 })
 
